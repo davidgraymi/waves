@@ -1,14 +1,13 @@
-use nannou::{color::rgb::Rgb, prelude::*};
-use noise::{NoiseFn, Seedable};
-use rand::prelude::*;
+use nannou::prelude::*;
+use noise::NoiseFn;
+use rand::RngExt;
 
 fn main() {
-    nannou::app(model)
-        .event(event)
-        .update(update)
-        .simple_window(view)
-        .run();
+    nannou::app(model).update(update).run();
 }
+
+/// Draw the noise field behind the balls. Expensive: recomputes every pixel each frame.
+const SHOW_MAP: bool = false;
 
 // Slow
 const PERLIN_SCALE: f64 = 0.005;
@@ -37,52 +36,55 @@ const BALL_STROKE: f32 = 10.0;
 // const BALL_STROKE: f32 = 10.0;
 
 fn model(app: &App) -> Model {
-    let window: std::cell::Ref<'_, Window> = app.main_window();
-    let window_rect = window.rect();
+    app.new_window()
+        .primary()
+        .size(1024, 768)
+        .view(view)
+        .key_pressed(key_pressed)
+        .build();
+
+    let window_rect = app.window_rect();
     let width = window_rect.w() as u32;
     let height = window_rect.h() as u32;
 
-    let mut rng: ThreadRng = ThreadRng::default();
-    let seed: u32 = rng.random();
-    let perlin = noise::Perlin::new(seed);
+    let perlin = noise::Perlin::new(rand::rng().random());
 
-    let texture = wgpu::TextureBuilder::new()
-        .size([width, height])
-        .format(wgpu::TextureFormat::Rgba8UnormSrgb)
-        .usage(wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST)
-        .build(window.device());
+    let image = Image::new_fill(
+        Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        &[0, 0, 0, 255],
+        TextureFormat::Rgba8UnormSrgb,
+        default(),
+    );
+    let texture = app.asset_server().add(image);
 
     Model {
         movers: movers(app),
         map: Map {
             perlin,
             texture,
+            width: width as usize,
+            height: height as usize,
             time: 0.0,
-            rng,
         },
         reset: ScreenReset::None,
     }
 }
 
-fn event(app: &App, model: &mut Model, event: Event) {
-    match event {
-        Event::WindowEvent { id: _, simple } => match simple {
-            Some(WindowEvent::KeyPressed(key)) => match key {
-                Key::Space => {
-                    model.movers = movers(app);
-                    model.map.perlin = noise::Perlin::new(model.map.rng.random());
-                    model.reset = ScreenReset::Pending;
-                }
-                _ => {}
-            },
-            _ => {}
-        },
-        _ => {}
+fn key_pressed(app: &App, model: &mut Model, key: KeyCode) {
+    if key == KeyCode::Space {
+        model.movers = movers(app);
+        model.map.perlin = noise::Perlin::new(rand::rng().random());
+        model.reset = ScreenReset::Pending;
     }
 }
 
-fn update(app: &App, model: &mut Model, update: Update) {
-    let dt = update.since_last.as_secs_f32();
+fn update(app: &App, model: &mut Model) {
+    let dt = app.time_delta();
     let win = app.window_rect();
     match model.reset {
         ScreenReset::None => {}
@@ -125,16 +127,21 @@ fn update(app: &App, model: &mut Model, update: Update) {
         m.velocity = vel;
     });
 
-    model.map.step(app);
+    if SHOW_MAP {
+        model.map.upload(app);
+    }
+    model.map.time += TIME_STEP;
 }
 
-fn view(app: &App, model: &Model, frame: Frame) {
+fn view(app: &App, model: &Model) {
     let win: Rect = app.window_rect();
     let draw = app.draw();
 
     match model.reset {
         ScreenReset::None => {
-            // model.map.show(&draw, &win);
+            if SHOW_MAP {
+                model.map.show(&draw, &win);
+            }
 
             model.movers.iter().for_each(|m| {
                 draw.ellipse()
@@ -148,8 +155,6 @@ fn view(app: &App, model: &Model, frame: Frame) {
         }
         ScreenReset::Pending => {}
     }
-
-    draw.to_frame(app, &frame).unwrap();
 }
 
 struct Model {
@@ -161,7 +166,7 @@ struct Model {
 struct Mover {
     position: Vec2,
     velocity: Vec2,
-    color: Rgb,
+    color: Color,
 }
 
 enum ScreenReset {
@@ -243,8 +248,7 @@ fn rk4_step(
 }
 
 fn movers(app: &App) -> Vec<Mover> {
-    let window: std::cell::Ref<'_, Window> = app.main_window();
-    let window_rect = window.rect();
+    let window_rect = app.window_rect();
 
     let ball_count = (NUM_BALLS as f32).sqrt() as i32;
 
@@ -269,7 +273,7 @@ fn movers(app: &App) -> Vec<Mover> {
         .enumerate()
         .map(|(i, position)| {
             let hue = (i as f32 / total) * 360.0;
-            let color: Rgb = nannou::color::hsl(hue / 360.0, 1.0, 0.6).into();
+            let color = Color::hsl(hue, 1.0, 0.6);
             Mover {
                 position,
                 velocity: Vec2::ZERO,
@@ -281,17 +285,16 @@ fn movers(app: &App) -> Vec<Mover> {
 
 struct Map {
     perlin: noise::Perlin,
-    texture: wgpu::Texture,
+    texture: Handle<Image>,
+    width: usize,
+    height: usize,
     time: f64,
-    rng: ThreadRng,
 }
 
 impl Map {
-    fn step(&mut self, app: &App) {
-        let window = app.main_window();
-        let texture_size = self.texture.size();
-        let width = texture_size[0] as usize;
-        let height = texture_size[1] as usize;
+    fn upload(&self, app: &App) {
+        let width = self.width;
+        let height = self.height;
 
         // Generate raw pixel data (a checkerboard pattern)
         let mut pixels = vec![0u8; width * height * 4];
@@ -319,21 +322,14 @@ impl Map {
         }
 
         // Upload pixel data to the GPU Texture
-        let slice = pixels.as_slice();
-        let mut encoder = window
-            .device()
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("upload_perlin_noise"),
-            });
-        self.texture
-            .upload_data(window.device(), &mut encoder, slice);
-        window.queue().submit(Some(encoder.finish()));
-
-        self.time += TIME_STEP;
+        app.modify_image(&self.texture, move |image| image.data = Some(pixels));
     }
 
     fn show(&self, draw: &Draw, win: &Rect) {
-        draw.texture(&self.texture).xy(win.xy()).wh(win.wh());
+        draw.rect()
+            .xy(win.xy())
+            .wh(win.wh())
+            .texture(&self.texture);
     }
 }
 
