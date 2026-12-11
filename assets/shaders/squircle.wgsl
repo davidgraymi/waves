@@ -7,19 +7,14 @@
 // Runs once per pixel of the squircle, every frame.
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    // uv goes 0..1 across the face; shift so p is -1..1 with (0, 0) in the middle.
     let p = in.uv * 2.0 - 1.0;
+    let d = length(p);              // 0.0 at the center, 1.0 at the middle of each edge
     let t = globals.time * speed;
-    // let d = length(p);
 
-    // The pattern: overlapping waves. Change this to change the shapes.
-    // `variation` is 0.0 to 1.0 and differs per squircle.
-    let wave = sin(p.x * (4.0 + variation * 3.0) + t)
-        + sin(p.y * (5.0 - variation * 3.0) - t * 1.3)
-        + sin(length(p) * (4.0 + variation * 8.0) - t * 2.0);
+    let wave = sin(d * 20.0 + t * 5.0);
 
-    // The palette: maps the wave value to a color.
-    let color = 0.5 + 0.5 * cos(6.28318 * (wave * 0.25 + variation + vec3<f32>(0.0, 0.33, 0.67)));
+    let ring = smoothstep(0.6, 0.9, wave);
+    let color = mix(vec3<f32>(0.05, 0.05, 0.2), vec3<f32>(1.0, 0.5, 0.2), ring);
 
     return vec4<f32>(color, 1.0);
 }
