@@ -18,9 +18,48 @@ const LAG: f32 = 0.17;       // how far the trailing left corner falls behind th
 const RETURN: f32 = 0.78;    // when in a sweep the next edge starts easing back in
 const SPACING: f32 = 4.0;   // distance between dots, the same on any size of card
 
+// How far each card may stray from the values above: 0.3 means up to 30% either way.
+const PERIOD_RANDOM: f32 = 0.3;
+const HOLD_RANDOM: f32 = 0.4;
+const GLIDE_RANDOM: f32 = 0.12;
+const LAG_RANDOM: f32 = 0.5;
+const RETURN_RANDOM: f32 = 0.05;
+const SPACING_RANDOM: f32 = 0.35;
+
+const WAVE: f32 = 0.48;      // how far the moving edge can ripple; 0.0 is a smooth curve
+
+// This sweep's ripple, different every time.
+var<private> wave_size: f32;
+var<private> wave_bends: vec2<f32>;  // how many bends in each of two ripples
+var<private> wave_shift: vec2<f32>;  // where along the edge each ripple starts
+
+// This card's own values, set at the start of `fragment`.
+var<private> period: f32;
+var<private> hold: f32;
+var<private> glide: f32;
+var<private> lag: f32;
+var<private> comeback: f32;
+var<private> spacing: f32;
+
 // A "random" number from 0.0 to 1.0. The same seed always gives the same number.
 fn random(seed: f32) -> f32 {
     return fract(sin(seed * 12.9898) * 43758.5453);
+}
+
+// `base`, nudged up or down by a random share of up to `amount`.
+// `key` makes each setting get a different random number.
+fn jitter(base: f32, amount: f32, key: f32) -> f32 {
+    return base * (1.0 + amount * (random(variation * 91.7 + key) * 2.0 - 1.0));
+}
+
+fn randomize() {
+    period = jitter(PERIOD, PERIOD_RANDOM, 1.3);
+    hold = jitter(HOLD, HOLD_RANDOM, 2.9);
+    lag = jitter(LAG, LAG_RANDOM, 4.1);
+    comeback = jitter(RETURN, RETURN_RANDOM, 5.7);
+    spacing = jitter(SPACING, SPACING_RANDOM, 7.3);
+    // Capped so the edge always finishes crossing before it has faded out.
+    glide = min(jitter(GLIDE, GLIDE_RANDOM, 8.9), 0.9 - hold - lag);
 }
 
 // Smooth random blobs: random values on a grid, blended together.
@@ -47,17 +86,29 @@ fn squircle(q: vec2<f32>) -> f32 {
     return pow(pow(a.x, exponent) + pow(a.y, exponent), 1.0 / exponent);
 }
 
+// Picks a new ripple shape. `seed` changes once per sweep.
+fn randomize_wave(seed: f32) {
+    wave_size = WAVE * (0.6 + 0.4 * random(seed + 3.1));
+    wave_bends = vec2<f32>(2.2 + 1.2 * random(seed + 5.3), 3.6 + 1.2 * random(seed + 7.7));
+    wave_shift = vec2<f32>(random(seed + 9.2), random(seed + 11.4)) * 6.283;
+}
+
 // The lit shape is the card, minus everything left of the moving edge.
 // Returns how far `p` is past (x) the card's outline and (y) the moving edge.
 // Negative means inside.
 fn sweep(p: vec2<f32>, cycle: f32, leader: f32) -> vec2<f32> {
     // Each height leaves at a slightly different time, leading corner first.
-    let delay = LAG * (1.0 - clamp(p.y, -1.0, 1.0) * leader) * 0.5;
-    let travel = ease((cycle - HOLD - delay) / GLIDE);
+    let delay = lag * (1.0 - clamp(p.y, -1.0, 1.0) * leader) * 0.5;
+    let travel = ease((cycle - hold - delay) / glide);
     // Half the card's width at this height.
     let width = pow(1.0 - pow(min(abs(p.y), 0.9999), exponent), 1.0 / exponent);
     // Starts exactly on the left edge and lands exactly on the right edge.
-    let front = width * (2.0 * travel - 1.0);
+    // Two ripples that slide in opposite directions as the edge travels.
+    let ripple = 0.8 * sin(p.y * wave_bends.x + wave_shift.x + cycle * 3.0)
+        + 0.2 * sin(p.y * wave_bends.y + wave_shift.y - cycle * 4.0);
+    // No ripple at the start or end, so it leaves and lands exactly on the edges.
+    let loose = 4.0 * travel * (1.0 - travel);
+    let front = width * (2.0 * travel - 1.0) + ripple * loose * wave_size;
     return vec2<f32>(squircle(p) - 1.0, front - p.x);
 }
 
@@ -116,16 +167,19 @@ fn mark(p: vec2<f32>, size: f32) -> f32 {
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    randomize();
     let p = in.uv * 2.0 - 1.0;
     // The offset keeps cards from moving in unison.
     let time = globals.time * speed + variation * 11.0;
 
     // --- The sweeping light ---
-    let t = time / PERIOD;
+    let t = time / period;
     let cycle = fract(t);
     let seed = floor(t) % 500.0 + variation * 71.0;
     // Which left corner leaves first: -1.0 is the top, 1.0 is the bottom.
-    let leader = select(-1.0, 1.0, random(seed) > 0.5);
+    // The size of the number is how slanted the edge is as it leaves.
+    let leader = select(-1.0, 1.0, random(seed) > 0.5) * (0.2 + 0.8 * random(seed + 1.9));
+    randomize_wave(seed);
 
     let d = sweep(orient(p), cycle, leader);
     // Turn both into real distances so the glow has an even thickness. This is
@@ -141,7 +195,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let fade = 1.0 - smoothstep(0.76, 0.96, cycle);
     // ...while the next one is already easing in around the whole card. It hits
     // full brightness exactly as the sweep restarts, so there's no jump.
-    let arriving = ease((cycle - RETURN) / (1.0 - RETURN));
+    let arriving = ease((cycle - comeback) / (1.0 - comeback));
     let edge_dist = abs(real.x);
     let core = max(exp(-dist * 60.0) * fade, exp(-edge_dist * 60.0) * arriving);
     let halo = max(exp(-dist * 7.0) * fade, exp(-edge_dist * 7.0) * arriving);
@@ -158,7 +212,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // --- A quiet field of dots that breathes, and brightens as the sweep passes ---
     // Half the card's size in screen units, so dots don't scale with the card.
     let half_size = length(dpdx(in.world_position.xy)) / pixel;
-    let dots = half_size / SPACING;
+    let dots = half_size / spacing;
     let grid = p * dots;
     let from_center = fract(grid) - 0.5;
     let spot = (floor(grid) + 0.5) / dots;
