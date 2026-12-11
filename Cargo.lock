@@ -861,6 +861,7 @@ dependencies = [
  "bevy_reflect",
  "bevy_render",
  "bevy_shader",
+ "bevy_sprite_render",
  "bevy_transform",
  "bevy_utils",
  "bytemuck",
@@ -5571,6 +5572,7 @@ dependencies = [
 name = "waves"
 version = "0.1.0"
 dependencies = [
+ "bevy",
  "nannou",
  "noise",
  "rand 0.10.5",
