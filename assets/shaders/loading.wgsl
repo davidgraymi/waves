@@ -11,12 +11,12 @@
 @group(#{MATERIAL_BIND_GROUP}) @binding(4) var<uniform> direction: u32;
 @group(#{MATERIAL_BIND_GROUP}) @binding(5) var<uniform> exponent: f32;
 
-const PERIOD: f32 = 2.6;     // seconds per sweep
+const PERIOD: f32 = 3.0;     // seconds per sweep
 const HOLD: f32 = 0.12;      // fraction of a sweep spent shining at the edge
 const GLIDE: f32 = 0.58;     // fraction of a sweep each part of the edge spends moving
 const LAG: f32 = 0.17;       // how far the trailing left corner falls behind the leading one
 const RETURN: f32 = 0.78;    // when in a sweep the next edge starts easing back in
-const SPACING: f32 = 4.0;   // distance between dots, the same on any size of card
+const SPACING: f32 = 6.0;   // distance between dots, the same on any size of card
 
 // How far each card may stray from the values above: 0.3 means up to 30% either way.
 const PERIOD_RANDOM: f32 = 0.3;
@@ -26,7 +26,7 @@ const LAG_RANDOM: f32 = 0.5;
 const RETURN_RANDOM: f32 = 0.05;
 const SPACING_RANDOM: f32 = 0.35;
 
-const WAVE: f32 = 0.48;      // how far the moving edge can ripple; 0.0 is a smooth curve
+const WAVE: f32 = 0.2;      // how far the moving edge can ripple; 0.0 is a smooth curve
 
 // This sweep's ripple, different every time.
 var<private> wave_size: f32;

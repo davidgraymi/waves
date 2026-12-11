@@ -5,8 +5,8 @@ use bevy::sprite_render::{Material2d, Material2dPlugin};
 use waves::Squircle;
 
 const COLUMNS: u32 = 5;
-const ROWS: u32 = 4;
-const SIZE: f32 = 150.0;
+const ROWS: u32 = 1;
+const SIZE: f32 = 250.0;
 const GAP: f32 = 8.0;
 /// Corner shape: 2 is a circle, higher is boxier.
 const EXPONENT: f32 = 14.0;
